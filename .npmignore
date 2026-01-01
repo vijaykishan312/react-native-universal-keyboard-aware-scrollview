@@ -1,0 +1,100 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+lib/
+dist/
+
+# Example app
+example/
+KeyboardTestApp/
+
+# Expo generated files (IMPORTANT - exclude these!)
+ios/Pods/
+ios/Podfile
+ios/Podfile.lock
+ios/Podfile.properties.json
+ios/build/
+ios/.xcode.env
+ios/.xcode.env.local
+ios/.gitignore
+ios/reactnativeuniversalkeyboardawarescrollview/
+ios/reactnativeuniversalkeyboardawarescrollview.xcodeproj/
+ios/reactnativeuniversalkeyboardawarescrollview.xcworkspace/
+
+# Android build and example files
+android/build/
+android/.gradle/
+android/.cxx/
+android/local.properties
+android/app/
+android/gradle/
+android/gradlew
+android/gradlew.bat
+android/settings.gradle
+android/gradle.properties
+android/.gitignore
+
+# Keep only these in android:
+# android/build.gradle
+# android/src/
+
+# Keep only these in ios:
+# ios/UniversalKeyboard.h
+# ios/UniversalKeyboard.m
+
+# Metro
+.metro-health-check*
+
+# Debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# Secrets/Keys
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Local env files
+.env*.local
+
+# TypeScript
+*.tsbuildinfo
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Testing
+coverage/
+__tests__/
+__mocks__/
+
+# Git
+.git/
+
+# Config files not needed in package
+.eslintrc*
+.prettierrc*
+.editorconfig
+tsconfig.json
+tsconfig.build.json
+CONTRIBUTING.md
+CHANGELOG.md
+PACKAGE_STRUCTURE.md
+
+# Old files
+App.js
+app.json
+index.js
+assets/
+.expo/

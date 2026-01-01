@@ -1,0 +1,55 @@
+{
+  "name": "react-native-universal-keyboard-aware-scrollview",
+  "version": "1.0.6",
+  "description": "A universal keyboard-aware ScrollView for React Native that works correctly in normal screens, modals, and bottom sheets on both Android and iOS",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "react-native": "src/index.ts",
+  "source": "src/index.ts",
+  "files": [
+    "src",
+    "android/build.gradle",
+    "android/src",
+    "ios/UniversalKeyboard.h",
+    "ios/UniversalKeyboard.m",
+    "react-native.config.js",
+    "react-native-universal-keyboard-aware-scrollview.podspec",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typescript": "tsc --noEmit"
+  },
+  "keywords": [
+    "react-native",
+    "keyboard",
+    "keyboard-aware",
+    "scrollview",
+    "modal",
+    "bottom-sheet",
+    "android",
+    "ios",
+    "expo",
+    "typescript"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AetherTechDev/react-native-universal-keyboard-aware-scrollview.git"
+  },
+  "author": "Vijay Kishan <vijay@aethertech.dev> (https://github.com/AetherTechDev)",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/AetherTechDev/react-native-universal-keyboard-aware-scrollview/issues"
+  },
+  "homepage": "https://github.com/AetherTechDev/react-native-universal-keyboard-aware-scrollview#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/"
+  },
+  "peerDependencies": {
+    "react": ">=16.8.0",
+    "react-native": ">=0.60.0"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
