@@ -1,6 +1,6 @@
 {
   "name": "react-native-universal-keyboard-aware-scrollview",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "A universal keyboard-aware ScrollView for React Native that works correctly in normal screens, modals, and bottom sheets on both Android and iOS",
   "main": "src/index.ts",
   "types": "src/index.ts",
