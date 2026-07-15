@@ -330,7 +330,7 @@ export const KeyboardAwareScrollView = forwardRef<
       bounces={Platform.OS === 'ios'}
       overScrollMode="always"
       // iOS 0.73+ - automatic keyboard handling
-      automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}
+      automaticallyAdjustKeyboardInsets={false}
       {...restProps}
     >
       {children}

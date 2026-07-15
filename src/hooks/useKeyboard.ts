@@ -21,6 +21,12 @@ export interface UseKeyboardOptions {
   onKeyboardShow?: (data: KeyboardEventData) => void;
   /** Callback when keyboard hides */
   onKeyboardHide?: () => void;
+  /** Callback when keyboard shows (alias) */
+  onKeyboardDidShow?: (event: any) => void;
+  /** Callback when keyboard hides (alias) */
+  onKeyboardDidHide?: (event: any) => void;
+  /** Callback when keyboard height changes */
+  onKeyboardHeightChange?: (height: number) => void;
 }
 
 /**
@@ -33,6 +39,8 @@ export interface UseKeyboardReturn {
   isKeyboardVisible: boolean;
   /** Screen height */
   screenHeight: number;
+  /** Safe area bottom inset */
+  safeAreaBottom: number;
   /** Dismiss keyboard */
   dismissKeyboard: () => void;
 }
@@ -51,11 +59,15 @@ export function useKeyboard(options: UseKeyboardOptions = {}): UseKeyboardReturn
     enableOnIOS = true,
     onKeyboardShow,
     onKeyboardHide,
+    onKeyboardDidShow,
+    onKeyboardDidHide,
+    onKeyboardHeightChange,
   } = options;
 
   const screenHeight = Dimensions.get('window').height;
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [safeAreaBottom, setSafeAreaBottom] = useState(0);
   const prevHeight = useRef(0);
 
   const isEnabled =
@@ -66,29 +78,38 @@ export function useKeyboard(options: UseKeyboardOptions = {}): UseKeyboardReturn
     (event: any) => {
       if (!isEnabled) return;
 
-      const height = event.endCoordinates?.height || 0;
-      const duration = (event.duration || 0.25) * 1000;
+      const height = event.endCoordinates?.height || event.height || 0;
+      const duration = event.duration !== undefined ? (event.duration > 10 ? event.duration / 1000 : event.duration) * 1000 : 250;
+      const safeArea = event.safeAreaBottom || 0;
 
       if (height !== prevHeight.current) {
         prevHeight.current = height;
         setKeyboardHeight(height);
         setIsKeyboardVisible(true);
+        setSafeAreaBottom(safeArea);
+        
         onKeyboardShow?.({ height, duration });
+        onKeyboardDidShow?.(event);
+        onKeyboardHeightChange?.(height);
       }
     },
-    [isEnabled, onKeyboardShow]
+    [isEnabled, onKeyboardShow, onKeyboardDidShow, onKeyboardHeightChange]
   );
 
-  const handleHide = useCallback(() => {
+  const handleHide = useCallback((event: any) => {
     if (!isEnabled) return;
 
     if (prevHeight.current !== 0) {
       prevHeight.current = 0;
       setKeyboardHeight(0);
       setIsKeyboardVisible(false);
+      setSafeAreaBottom(0);
+      
       onKeyboardHide?.();
+      onKeyboardDidHide?.(event);
+      onKeyboardHeightChange?.(0);
     }
-  }, [isEnabled, onKeyboardHide]);
+  }, [isEnabled, onKeyboardHide, onKeyboardDidHide, onKeyboardHeightChange]);
 
   const dismissKeyboard = useCallback(() => {
     Keyboard.dismiss();
@@ -97,27 +118,57 @@ export function useKeyboard(options: UseKeyboardOptions = {}): UseKeyboardReturn
   useEffect(() => {
     if (!isEnabled) return;
 
-    const subs: EmitterSubscription[] = [];
+    const { KeyboardEventEmitter, isNativeModuleAvailable, UniversalKeyboardModule } = require('../NativeModule');
 
-    if (Platform.OS === 'ios') {
-      subs.push(Keyboard.addListener('keyboardWillShow', handleShow));
-      subs.push(Keyboard.addListener('keyboardWillHide', handleHide));
-      subs.push(Keyboard.addListener('keyboardDidShow', handleShow));
-      subs.push(Keyboard.addListener('keyboardDidHide', handleHide));
+    let nativeSubs: any[] = [];
+    let standardSubs: EmitterSubscription[] = [];
+
+    if (isNativeModuleAvailable()) {
+      UniversalKeyboardModule.startListening();
+
+      if (KeyboardEventEmitter) {
+        if (Platform.OS === 'ios') {
+          nativeSubs.push(KeyboardEventEmitter.addListener('keyboardWillShow', handleShow));
+          nativeSubs.push(KeyboardEventEmitter.addListener('keyboardWillHide', handleHide));
+        }
+        nativeSubs.push(KeyboardEventEmitter.addListener('keyboardDidShow', handleShow));
+        nativeSubs.push(KeyboardEventEmitter.addListener('keyboardDidHide', handleHide));
+        nativeSubs.push(KeyboardEventEmitter.addListener('keyboardHeightChanged', (event: any) => {
+          const height = event.height || 0;
+          const safeArea = event.safeAreaBottom || 0;
+          setKeyboardHeight(height);
+          setSafeAreaBottom(safeArea);
+          onKeyboardHeightChange?.(height);
+        }));
+      }
     } else {
-      subs.push(Keyboard.addListener('keyboardDidShow', handleShow));
-      subs.push(Keyboard.addListener('keyboardDidHide', handleHide));
+      // Fallback
+      if (Platform.OS === 'ios') {
+        standardSubs.push(Keyboard.addListener('keyboardWillShow', handleShow));
+        standardSubs.push(Keyboard.addListener('keyboardWillHide', handleHide));
+        standardSubs.push(Keyboard.addListener('keyboardDidShow', handleShow));
+        standardSubs.push(Keyboard.addListener('keyboardDidHide', handleHide));
+      } else {
+        standardSubs.push(Keyboard.addListener('keyboardDidShow', handleShow));
+        standardSubs.push(Keyboard.addListener('keyboardDidHide', handleHide));
+      }
     }
 
     return () => {
-      subs.forEach((s) => s.remove());
+      if (isNativeModuleAvailable()) {
+        UniversalKeyboardModule.stopListening();
+        nativeSubs.forEach((s) => s.remove());
+      } else {
+        standardSubs.forEach((s) => s.remove());
+      }
     };
-  }, [isEnabled, handleShow, handleHide]);
+  }, [isEnabled, handleShow, handleHide, onKeyboardHeightChange]);
 
   return {
     keyboardHeight,
     isKeyboardVisible,
     screenHeight,
+    safeAreaBottom,
     dismissKeyboard,
   };
 }

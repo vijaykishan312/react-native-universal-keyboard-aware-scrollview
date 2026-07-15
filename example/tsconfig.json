@@ -2,10 +2,11 @@
     "extends": "../tsconfig.json",
     "compilerOptions": {
         "strict": true,
-        "moduleResolution": "node"
+        "moduleResolution": "bundler"
     },
     "include": [
         "src/**/*",
         "index.js"
-    ]
+    ],
+    "exclude": []
 }
