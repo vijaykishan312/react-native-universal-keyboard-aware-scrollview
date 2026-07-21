@@ -13,11 +13,9 @@ import {
   Platform,
   findNodeHandle,
   Keyboard,
+  UIManager,
   EmitterSubscription,
-  NativeModules,
 } from 'react-native';
-
-const { UIManager } = NativeModules;
 
 /**
  * Props for KeyboardAwareScrollView
@@ -27,7 +25,7 @@ export interface KeyboardAwareScrollViewProps extends ScrollViewProps {
   enableOnAndroid?: boolean;
   /** Enable on iOS (default: true) */
   enableOnIOS?: boolean;
-  /** Extra scroll height above keyboard (default: 100) */
+  /** Extra space (pts) between the top of the keyboard and the focused input (default: 24) */
   extraScrollHeight?: number;
   /** Enable auto scroll to focused input (default: true) */
   enableAutoScrollToFocused?: boolean;
@@ -47,14 +45,14 @@ export interface KeyboardAwareScrollViewProps extends ScrollViewProps {
 export interface KeyboardAwareScrollViewRef {
   scrollTo: (options: { x?: number; y?: number; animated?: boolean }) => void;
   scrollToEnd: (options?: { animated?: boolean }) => void;
-  scrollToFocusedInput: () => void;
+  scrollToFocusedInput: (extraHeight?: number) => void;
   getScrollView: () => ScrollView | null;
 }
 
 /**
  * KeyboardAwareScrollView - A ScrollView that handles keyboard appearance
  * and scrolls to keep focused inputs visible.
- * 
+ *
  * Works with:
  * - Single-line TextInput
  * - Multiline TextInput
@@ -71,7 +69,7 @@ export const KeyboardAwareScrollView = forwardRef<
   const {
     enableOnAndroid = true,
     enableOnIOS = true,
-    extraScrollHeight = 150,
+    extraScrollHeight = 24,
     enableAutoScrollToFocused = true,
     keyboardShouldPersistTaps = 'handled',
     insideModal: _insideModal = false,
@@ -85,172 +83,171 @@ export const KeyboardAwareScrollView = forwardRef<
     ...restProps
   } = props;
 
-  // Refs
+  // ─── Refs ──────────────────────────────────────────────────────────────────
   const scrollViewRef = useRef<ScrollView>(null);
+  /** Current scroll offset Y */
   const scrollY = useRef(0);
+  /** Height of the visible ScrollView frame */
   const scrollViewHeight = useRef(0);
+  /** Total scrollable content height */
   const contentHeightRef = useRef(0);
+  /** Current keyboard height in logical pixels */
   const keyboardHeightRef = useRef(0);
-  const focusedInputRef = useRef<any>(null);
+  /** Whether a scroll has already been scheduled for the current keyboard show */
+  const scrollScheduledRef = useRef(false);
+  /** Tracks last content height to detect multiline growth */
   const lastContentHeight = useRef(0);
 
-  // State
+  // ─── State ─────────────────────────────────────────────────────────────────
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  /** Extra bottom padding added while the keyboard is up */
   const [bottomPadding, setBottomPadding] = useState(0);
 
-  // Check if enabled
+  // ─── Platform gate ─────────────────────────────────────────────────────────
   const isEnabled =
     (Platform.OS === 'android' && enableOnAndroid) ||
     (Platform.OS === 'ios' && enableOnIOS);
 
-  /**
-   * Scroll to a specific Y position ensuring it's visible
-   */
-  const scrollToY = useCallback((targetY: number, animated: boolean = true) => {
-    if (!scrollViewRef.current) return;
-    
-    const kbHeight = keyboardHeightRef.current;
-    const svHeight = scrollViewHeight.current;
-    const visibleHeight = svHeight - kbHeight;
-    const maxScrollY = Math.max(0, contentHeightRef.current - visibleHeight);
-    
-    const clampedY = Math.max(0, Math.min(targetY, maxScrollY));
-    scrollViewRef.current.scrollTo({ x: 0, y: clampedY, animated });
-  }, []);
+  // ─── Helpers ───────────────────────────────────────────────────────────────
 
   /**
-   * Scroll to show the focused input
+   * Returns the currently focused TextInput node, or null.
    */
-  const scrollToFocusedInput = useCallback(() => {
-    if (!scrollViewRef.current || !isEnabled) return;
-
-    let focusedInput: any = null;
-
-    // Try to get focused input
+  const getFocusedInput = (): any => {
     try {
       if (TextInput.State?.currentlyFocusedInput) {
-        focusedInput = TextInput.State.currentlyFocusedInput();
+        return TextInput.State.currentlyFocusedInput();
       }
     } catch {
-      // Ignore
+      // ignore
     }
+    return null;
+  };
 
-    // Use stored ref as fallback
-    if (!focusedInput && focusedInputRef.current) {
-      focusedInput = focusedInputRef.current;
-    }
-
-    if (!focusedInput) return;
-
-    const scrollNode = findNodeHandle(scrollViewRef.current);
-    const inputNode = findNodeHandle(focusedInput);
-
-    if (!scrollNode || !inputNode) return;
-
-    // Measure input position
-    try {
-      UIManager.measureLayout(
-        inputNode,
-        scrollNode,
-        () => {},
-        (_x: number, y: number, _w: number, h: number) => {
-          const kbHeight = keyboardHeightRef.current;
-          const svHeight = scrollViewHeight.current;
-          const curScrollY = scrollY.current;
-          
-          // Calculate visible area
-          const visibleHeight = svHeight - kbHeight;
-          
-          // For multiline/tall inputs, scroll to show input bottom
-          // For small inputs, scroll to show input top with some padding
-          const inputBottom = y + h;
-          const inputTop = y;
-          
-          // Visible range
-          const visibleTop = curScrollY;
-          const visibleBottom = curScrollY + visibleHeight;
-          
-          let newScrollY = curScrollY;
-          
-          // If input extends below visible area
-          if (inputBottom + extraScrollHeight > visibleBottom) {
-            // Scroll to show input bottom with extra space
-            newScrollY = inputBottom + extraScrollHeight - visibleHeight;
-          }
-          // If input is above visible area
-          else if (inputTop - 20 < visibleTop) {
-            newScrollY = Math.max(0, inputTop - 20);
-          }
-          
-          if (Math.abs(newScrollY - curScrollY) > 5) {
-            scrollToY(newScrollY);
-          }
-        }
-      );
-    } catch {
-      // Silently fail
-    }
-  }, [isEnabled, extraScrollHeight, scrollToY]);
 
   /**
-   * Handle keyboard show
+   * Measure the focused input relative to the ScrollView and scroll it into
+   * view.  Safe to call multiple times; successive calls are no-ops if the
+   * input is already visible.
    */
+  const scrollToFocusedInput = useCallback(
+    (extraHeight?: number) => {
+      if (!scrollViewRef.current || !isEnabled) return;
+
+      const focusedInput = getFocusedInput();
+      if (!focusedInput) return;
+
+      const scrollNode = findNodeHandle(scrollViewRef.current);
+      const inputNode = findNodeHandle(focusedInput);
+      if (!scrollNode || !inputNode) return;
+
+      const effectiveExtra = extraHeight ?? extraScrollHeight;
+      const kbHeight = keyboardHeightRef.current;
+      const svHeight = scrollViewHeight.current;
+
+      try {
+        UIManager.measureLayout(
+          inputNode,
+          scrollNode,
+          () => {
+            // error callback – silently ignore
+          },
+          (_x: number, y: number, _w: number, h: number) => {
+            const visibleHeight = svHeight - kbHeight;
+            const curScrollY = scrollY.current;
+            const inputBottom = y + h;
+            const idealScrollY = inputBottom + effectiveExtra - visibleHeight;
+
+            let newScrollY = curScrollY;
+            if (idealScrollY > curScrollY) {
+              newScrollY = idealScrollY;
+            } else if (y - effectiveExtra < curScrollY) {
+              newScrollY = Math.max(0, y - effectiveExtra);
+            }
+
+            if (Math.abs(newScrollY - curScrollY) > 2) {
+              scrollViewRef.current?.scrollTo({
+                x: 0,
+                y: Math.max(0, newScrollY),
+                animated: true,
+              });
+            }
+          }
+        );
+      } catch {
+        // UIManager not available (e.g. Expo Go) – skip silently
+      }
+    },
+    [isEnabled, extraScrollHeight]
+  );
+
+  // ─── Keyboard event handlers ───────────────────────────────────────────────
+
   const handleKeyboardShow = useCallback(
     (event: any) => {
       if (!isEnabled) return;
 
-      const height = event?.endCoordinates?.height || 0;
+      const height: number = event?.endCoordinates?.height ?? 0;
+      if (height <= 0) return;
+
+      // Prevent duplicate handling when both keyboardWillShow + keyboardDidShow fire
+      if (scrollScheduledRef.current && keyboardHeightRef.current === height) return;
+
       keyboardHeightRef.current = height;
-      
+      scrollScheduledRef.current = true;
+
       setKeyboardVisible(true);
-      setBottomPadding(height + extraScrollHeight);
-      
+      // Only add enough padding so the content can actually scroll to reveal the
+      // input; we do NOT add extraScrollHeight here because scrollInputIntoView
+      // already accounts for it in the scroll offset.
+      setBottomPadding(height);
+
       onKeyboardDidShow?.(height);
 
-      // Auto scroll to focused input
-      if (enableAutoScrollToFocused && height > 0) {
-        const delay = Platform.OS === 'ios' ? 250 : 400;
+      if (enableAutoScrollToFocused) {
+        // Give the layout a frame to update before we measure.
+        // iOS: 150 ms is enough for the keyboard animation to start.
+        // Android: 300 ms covers slow devices and the softkeyboard resize.
+        const delay = Platform.OS === 'ios' ? 150 : 300;
         setTimeout(scrollToFocusedInput, delay);
       }
     },
-    [isEnabled, extraScrollHeight, enableAutoScrollToFocused, onKeyboardDidShow, scrollToFocusedInput]
+    [isEnabled, enableAutoScrollToFocused, onKeyboardDidShow, scrollToFocusedInput]
   );
 
-  /**
-   * Handle keyboard hide
-   */
   const handleKeyboardHide = useCallback(() => {
     if (!isEnabled) return;
 
     keyboardHeightRef.current = 0;
+    scrollScheduledRef.current = false;
     setKeyboardVisible(false);
     setBottomPadding(0);
     onKeyboardDidHide?.();
   }, [isEnabled, onKeyboardDidHide]);
 
-  /**
-   * Subscribe to keyboard events
-   */
+  // ─── Subscribe to keyboard events ─────────────────────────────────────────
+
   useEffect(() => {
     if (!isEnabled) return;
 
     const subs: EmitterSubscription[] = [];
 
     if (Platform.OS === 'ios') {
+      // Use Will* on iOS so we can start scrolling before the keyboard finishes
+      // animating in.  We guard against the duplicate Did* call above.
       subs.push(Keyboard.addListener('keyboardWillShow', handleKeyboardShow));
       subs.push(Keyboard.addListener('keyboardWillHide', handleKeyboardHide));
     }
-    
-    // Always use didShow/didHide as backup
+
+    // Android only fires Did*; iOS fires both, but the duplicate guard handles that.
     subs.push(Keyboard.addListener('keyboardDidShow', handleKeyboardShow));
     subs.push(Keyboard.addListener('keyboardDidHide', handleKeyboardHide));
 
     return () => subs.forEach((s) => s.remove());
   }, [isEnabled, handleKeyboardShow, handleKeyboardHide]);
 
-  /**
-   * Track scroll position
-   */
+  // ─── Scroll tracking ──────────────────────────────────────────────────────
+
   const handleScroll = useCallback(
     (event: any) => {
       scrollY.current = event.nativeEvent.contentOffset.y;
@@ -259,9 +256,8 @@ export const KeyboardAwareScrollView = forwardRef<
     [onScroll]
   );
 
-  /**
-   * Track layout
-   */
+  // ─── Layout tracking ──────────────────────────────────────────────────────
+
   const handleLayout = useCallback(
     (event: any) => {
       scrollViewHeight.current = event.nativeEvent.layout.height;
@@ -270,24 +266,18 @@ export const KeyboardAwareScrollView = forwardRef<
     [onLayout]
   );
 
-  /**
-   * Track content size - KEY for multiline!
-   * When content grows (user typing in multiline), scroll to bottom
-   */
+  // ─── Content size tracking (multiline support) ────────────────────────────
+
   const handleContentSizeChange = useCallback(
     (w: number, h: number) => {
       const prevHeight = lastContentHeight.current;
       contentHeightRef.current = h;
       lastContentHeight.current = h;
 
-      // If content grew AND keyboard is visible, scroll to show new content
+      // When the user types in a multiline input and the content grows, re-scroll
       if (h > prevHeight && keyboardVisible && enableAutoScrollToFocused) {
-        // Content grew - likely typing in multiline
-        // Scroll to show bottom of content
-        const delay = Platform.OS === 'ios' ? 50 : 100;
-        setTimeout(() => {
-          scrollToFocusedInput();
-        }, delay);
+        const delay = Platform.OS === 'ios' ? 32 : 64;
+        setTimeout(scrollToFocusedInput, delay);
       }
 
       (restProps as any).onContentSizeChange?.(w, h);
@@ -295,24 +285,24 @@ export const KeyboardAwareScrollView = forwardRef<
     [keyboardVisible, enableAutoScrollToFocused, scrollToFocusedInput, restProps]
   );
 
-  // Expose methods
+  // ─── Exposed ref API ──────────────────────────────────────────────────────
+
   useImperativeHandle(
     ref,
     () => ({
-      scrollTo: (options: { x?: number; y?: number; animated?: boolean }) =>
-        scrollViewRef.current?.scrollTo(options),
-      scrollToEnd: (options?: { animated?: boolean }) =>
-        scrollViewRef.current?.scrollToEnd(options),
+      scrollTo: (options) => scrollViewRef.current?.scrollTo(options),
+      scrollToEnd: (options) => scrollViewRef.current?.scrollToEnd(options),
       scrollToFocusedInput,
       getScrollView: () => scrollViewRef.current,
     }),
     [scrollToFocusedInput]
   );
 
-  // Merge content style
+  // ─── Render ───────────────────────────────────────────────────────────────
+
   const mergedContentStyle = [
     contentContainerStyle,
-    { paddingBottom: bottomPadding },
+    bottomPadding > 0 ? { paddingBottom: bottomPadding } : undefined,
   ];
 
   return (
@@ -329,7 +319,8 @@ export const KeyboardAwareScrollView = forwardRef<
       showsVerticalScrollIndicator
       bounces={Platform.OS === 'ios'}
       overScrollMode="always"
-      // iOS 0.73+ - automatic keyboard handling
+      // Never let the OS add its own insets – we handle it manually so the
+      // behaviour is identical on both platforms.
       automaticallyAdjustKeyboardInsets={false}
       {...restProps}
     >
